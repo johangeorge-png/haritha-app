@@ -60,7 +60,8 @@ class HarithaBinApp extends StatelessWidget {
         // Green cursor and text selection in every text field
         textSelectionTheme: TextSelectionThemeData(
           cursorColor: brandGreen,
-          selectionColor: brandGreen.withOpacity(0.25),
+          selectionColor: brandGreen.
+          withOpacity(0.25),
           selectionHandleColor: brandGreen,
         ),
 

@@ -1,7 +1,10 @@
+import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'login_page.dart' show LoginPage;
+import '../services/violation_service.dart';
 
 class ReporterHomePage extends StatefulWidget {
   const ReporterHomePage({super.key});
@@ -51,14 +54,75 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
     'Other',
   ];
 
-  // Submitted reports (kept in state so new reports appear in My Reports)
-  final List<Map<String, String>> reports = [
-    {'title': 'Illegal Waste Dumping', 'id': 'HKB-R001', 'status': 'Resolved'},
-    {'title': 'Waste Burning', 'id': 'HKB-R002', 'status': 'Under Review'},
-    {'title': 'Public Place Littering', 'id': 'HKB-R003', 'status': 'Resolved'},
-    {'title': 'Waste Accumulation', 'id': 'HKB-R004', 'status': 'Under Review'},
-    {'title': 'Water Body Pollution', 'id': 'HKB-R005', 'status': 'Resolved'},
-  ];
+  // Reports sent from this phone, loaded from the server
+  List<Map<String, String>> reports = [];
+  Uint8List? photo;
+
+  @override
+  void initState() {
+    super.initState();
+    loadReports();
+  }
+
+  Future<void> loadReports() async {
+    try {
+      final rows = await ViolationService().myReports();
+      if (!mounted) return;
+      setState(() {
+        reports = [
+          for (final r in rows)
+            {
+              'title': r['type'].toString(),
+              'id': reportId(r['id'] as int),
+              'status': r['status'].toString(),
+            },
+        ];
+      });
+    } catch (_) {
+      if (mounted) showSnack('Could not load your reports', error: true);
+    }
+  }
+
+  String reportId(int n) => 'HKB-R${n.toString().padLeft(3, '0')}';
+
+  Future<void> pickPhoto() async {
+    FocusScope.of(context).unfocus();
+    final source = await showCupertinoModalPopup<ImageSource>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: const Text('Add a photo'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(context, ImageSource.camera),
+            child: const Text('Take photo'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(context, ImageSource.gallery),
+            child: const Text('Choose from gallery'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (source == null) return;
+    try {
+      // Shrunk so that it uploads quickly
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 70,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (mounted) setState(() => photo = bytes);
+    } catch (_) {
+      if (mounted) showSnack('Could not get the photo', error: true);
+    }
+  }
 
   int countStatus(String status) =>
       reports.where((r) => r['status'] == status).length;
@@ -673,7 +737,7 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
           const SizedBox(height: 7),
 
           _Pressable(
-            onTap: () => showSnack('Image upload will be implemented.'),
+            onTap: isSubmitting ? null : pickPhoto,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.all(25),
@@ -682,15 +746,25 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: green),
               ),
-              child: const Column(
+              child: Column(
                 children: [
-                  Icon(Icons.cloud_upload_outlined, color: green, size: 40),
-                  SizedBox(height: 10),
+                  if (photo != null)
+                    Image.memory(photo!, height: 160, fit: BoxFit.cover)
+                  else
+                    const Icon(
+                      Icons.cloud_upload_outlined,
+                      color: green,
+                      size: 40,
+                    ),
+                  const SizedBox(height: 10),
                   Text(
-                    'Upload Photograph',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: green),
+                    photo == null ? 'Upload Photograph' : 'Change Photograph',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: green,
+                    ),
                   ),
-                  Text(
+                  const Text(
                     'Attach evidence of the violation',
                     style: TextStyle(fontSize: 12, color: Colors.grey),
                   ),
@@ -874,11 +948,30 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
     HapticFeedback.lightImpact();
     setState(() => isSubmitting = true);
 
-    // TODO: replace this delay with your real MySQL / API submission call.
-    await Future.delayed(const Duration(milliseconds: 1200));
+    final String id;
+    try {
+      final number = await ViolationService().submit(
+        name: nameController.text.trim(),
+        phone: phoneController.text.trim(),
+        type: selectedViolation,
+        location: locationController.text.trim(),
+        description: descriptionController.text.trim(),
+        photo: photo,
+      );
+      id = reportId(number);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => isSubmitting = false);
+      final text = e.toString();
+      showSnack(
+        text.startsWith('Exception: ')
+            ? text.substring(11)
+            : 'Cannot reach server',
+        error: true,
+      );
+      return;
+    }
     if (!mounted) return;
-
-    final id = 'HKB-R${(reports.length + 1).toString().padLeft(3, '0')}';
 
     setState(() {
       reports.insert(0, {
@@ -886,6 +979,7 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
         'id': id,
         'status': 'Under Review',
       });
+      photo = null;
       isSubmitting = false;
       submitAttempted = false;
       nameController.clear();
@@ -923,8 +1017,7 @@ class _ReporterHomePageState extends State<ReporterHomePage> {
               Text('Report ID: $id'),
               const SizedBox(height: 6),
               const Text(
-                'Saved locally. Database submission will be implemented '
-                'later.',
+                'The Local Body can now review your report.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12),
               ),

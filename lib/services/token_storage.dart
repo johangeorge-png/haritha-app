@@ -11,5 +11,9 @@ class TokenStorage {
   static Future<String?> get token => _storage.read(key: 'token');
   static Future<String?> get role => _storage.read(key: 'role');
 
-  static Future<void> clear() => _storage.deleteAll();
+  // Only the login is removed, so that violation report codes are kept
+  static Future<void> clear() async {
+    await _storage.delete(key: 'token');
+    await _storage.delete(key: 'role');
+  }
 }

@@ -2,6 +2,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'login_page.dart' show LoginPage;
+import 'collectors_page.dart';
+import 'issues_page.dart';
+import 'violations_page.dart';
 
 class LocalBodyHomePage extends StatefulWidget {
   const LocalBodyHomePage({super.key});
@@ -436,7 +439,20 @@ class _LocalBodyHomePageState extends State<LocalBodyHomePage> {
             Icons.report_problem_outlined,
             'Complaints & Issues',
             'Review reported problems',
-            () {},
+            () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const LocalBodyIssuesPage()),
+            ),
+          ),
+
+          serviceTile(
+            Icons.campaign_outlined,
+            'Violation Reports',
+            'Reports sent by the public',
+            () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ViolationsPage()),
+            ),
           ),
 
           serviceTile(
@@ -673,7 +689,10 @@ class _LocalBodyHomePageState extends State<LocalBodyHomePage> {
           Icons.person_search,
           'View Collectors',
           'View collector profiles and details',
-          () {},
+          () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const CollectorsPage()),
+          ),
         ),
 
         serviceTile(

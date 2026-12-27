@@ -38,6 +38,51 @@ class CollectorService {
     return Map<String, dynamic>.from(jsonDecode(res.body));
   }
 
+  Future<List<Map<String, dynamic>>> myWaste() async {
+    final res = await http
+        .get(
+          Uri.parse('${ApiConfig.baseUrl}/collector/waste'),
+          headers: await _headers(),
+        )
+        .timeout(_timeout);
+    if (res.statusCode != 200) throw Exception(_errorOf(res, 'Failed to load'));
+    return List<Map<String, dynamic>>.from(jsonDecode(res.body));
+  }
+
+  Future<String?> saveStatus(int householdId, String status) async {
+    final res = await http
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}/collector/status'),
+          headers: await _headers(),
+          body: jsonEncode({'household_id': householdId, 'status': status}),
+        )
+        .timeout(_timeout);
+    if (res.statusCode == 200) return null;
+    return _errorOf(res, 'Could not save the status');
+  }
+
+  Future<String?> saveWaste(
+    int householdId,
+    double wet,
+    double dry,
+    double ewaste,
+  ) async {
+    final res = await http
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}/collector/waste'),
+          headers: await _headers(),
+          body: jsonEncode({
+            'household_id': householdId,
+            'wet': wet,
+            'dry': dry,
+            'ewaste': ewaste,
+          }),
+        )
+        .timeout(_timeout);
+    if (res.statusCode == 201) return null;
+    return _errorOf(res, 'Could not record the waste');
+  }
+
   // Local Body: ward of each collector, keyed by login_id
   Future<Map<int, String>> getWards() async {
     final res = await http

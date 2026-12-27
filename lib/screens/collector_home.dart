@@ -38,6 +38,9 @@ class _Household {
     this.status,
     this.due,
   );
+
+  // id is 'HB' followed by the household's login_id
+  int get loginId => int.parse(id.substring(2));
 }
 
 class _Req {
@@ -110,8 +113,6 @@ class _Store extends ChangeNotifier {
     id = 'HKS$newId';
     route = data['ward'] == null ? 'No ward assigned' : 'Ward ${data['ward']}';
 
-    // Keep the status already marked while the app is open
-    final old = {for (final h in households) h.id: h.status};
     households
       ..clear()
       ..addAll(
@@ -127,7 +128,7 @@ class _Store extends ChangeNotifier {
             ].join(', '),
             (r['phone'] ?? '').toString(),
             '',
-            old[key] ?? 'Pending',
+            (r['status'] ?? 'Pending').toString(),
             0, // fees come with the payment step
           );
         }),
@@ -137,30 +138,57 @@ class _Store extends ChangeNotifier {
 
   Future<void> _delay() => Future.delayed(const Duration(milliseconds: 400));
 
-  // ---- Update status -> COLLECTION DB
-  Future<void> updateStatus(_Household h, String status) async {
-    await _delay();
-    // TODO: PUT /collections/{household}
-    h.status = status;
-    if (status == 'Completed') {
-      for (final r in requests.where((r) => r.householdId == h.id)) {
-        r.status = 'Completed';
-      }
+  // ---- Update status -> COLLECTION DB (saved on the server)
+  // Returns null on success, or an error message
+  Future<String?> updateStatus(_Household h, String status) async {
+    try {
+      final error = await CollectorService().saveStatus(h.loginId, status);
+      if (error != null) return error;
+    } catch (_) {
+      return 'Cannot reach server';
     }
+    h.status = status;
+    notifyListeners();
+    return null;
+  }
+
+  // ---- Record waste -> WASTE DB (saved on the server)
+  Future<void> loadWaste() async {
+    final rows = await CollectorService().myWaste();
+    double kg(Object? v) => double.parse(v.toString());
+    waste
+      ..clear()
+      ..addAll(
+        rows.map(
+          (r) => _Waste(
+            (r['full_name'] ?? 'Household').toString(),
+            kg(r['wet_kg']),
+            kg(r['dry_kg']),
+            kg(r['ewaste_kg']),
+            DateTime.parse(r['created_at'].toString()).toLocal(),
+          ),
+        ),
+      );
     notifyListeners();
   }
 
-  // ---- Record waste -> WASTE DB
-  Future<void> recordWaste(
+  Future<String?> recordWaste(
     _Household h,
     double wet,
     double dry,
     double e,
   ) async {
-    await _delay();
-    // TODO: POST /waste
-    waste.insert(0, _Waste(h.name, wet, dry, e, DateTime.now()));
-    notifyListeners();
+    try {
+      final error = await CollectorService().saveWaste(h.loginId, wet, dry, e);
+      if (error != null) return error;
+    } catch (_) {
+      return 'Cannot reach server';
+    }
+    // It is saved; a failed refresh must not invite a second entry
+    try {
+      await loadWaste();
+    } catch (_) {}
+    return null;
   }
 
   // ---- Report issue -> ISSUE REPORT (saved on the server)
@@ -718,8 +746,12 @@ class _StatusSheetState extends State<_StatusSheet> {
 
   Future<void> save() async {
     setState(() => loading = true);
-    await _store.updateStatus(widget.h, status);
+    final error = await _store.updateStatus(widget.h, status);
     if (!mounted) return;
+    if (error != null) {
+      setState(() => loading = false);
+      return _toast(context, error);
+    }
     HapticFeedback.mediumImpact();
     Navigator.pop(context);
     _toast(context, '${widget.h.name}: $status');
@@ -898,8 +930,12 @@ class _WasteFormState extends State<_WasteForm> {
     if (h == null) return _toast(context, 'Select a household');
     if (w + d + e <= 0) return _toast(context, 'Enter at least one weight');
     setState(() => loading = true);
-    await _store.recordWaste(h!, w, d, e);
+    final error = await _store.recordWaste(h!, w, d, e);
     if (!mounted) return;
+    if (error != null) {
+      setState(() => loading = false);
+      return _toast(context, error);
+    }
     HapticFeedback.mediumImpact();
     Navigator.pop(context);
     _toast(context, 'Waste recorded');
@@ -1350,6 +1386,7 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
   Future<void> refresh() async {
     try {
       await _store.loadHouseholds();
+      await _store.loadWaste();
     } catch (_) {
       if (mounted) _toast(context, 'Could not load households');
     }
@@ -1840,7 +1877,9 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
           _Pressable(
             onTap: () {
               if (isCompleted) {
-                _store.updateStatus(h, 'Pending');
+                _store.updateStatus(h, 'Pending').then((error) {
+                  if (error != null && mounted) _toast(context, error);
+                });
               } else {
                 _openSheet(context, _StatusSheet(h));
               }

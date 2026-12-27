@@ -9,6 +9,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'login_page.dart' show LoginPage;
+import '../services/issue_service.dart';
+import '../services/collector_service.dart';
 
 const Color _green = Color(0xFF267A45);
 const Color _pale = Color(0xFFFFF8D9);
@@ -78,15 +80,14 @@ class _Pay {
 }
 
 class _Store extends ChangeNotifier {
-  _Store._() {
-    _seed();
-  }
+  _Store._();
   static final _Store i = _Store._();
 
-  // Fill these from your login response later
-  String name = 'Collector Name';
-  String id = 'HKS001';
-  String route = 'Ward 05';
+  // Loaded from the server
+  int? loginId;
+  String name = '';
+  String id = '';
+  String route = '';
 
   final households = <_Household>[];
   final requests = <_Req>[];
@@ -94,53 +95,44 @@ class _Store extends ChangeNotifier {
   final issues = <_Issue>[];
   final payments = <_Pay>[];
 
-  void _seed() {
-    households.addAll([
-      _Household(
-        'HB001',
-        'Household 01',
-        'Ward 05, Main Road',
-        '9876500001',
-        '09:00 AM',
-        'Pending',
-        100,
-      ),
-      _Household(
-        'HB002',
-        'Household 02',
-        'Ward 05, Market Road',
-        '9876500002',
-        '10:00 AM',
-        'Completed',
-        0,
-      ),
-      _Household(
-        'HB003',
-        'Household 03',
-        'Ward 06, East Street',
-        '9876500003',
-        '11:00 AM',
-        'Pending',
-        200,
-      ),
-    ]);
-    requests.addAll([
-      _Req(
-        'RQ1001',
-        'HB003',
-        'Bulk waste',
-        'Old furniture near gate',
-        'Assigned',
-      ),
-      _Req(
-        'RQ1002',
-        'HB001',
-        'Extra collection',
-        'Extra bags this week',
-        'Assigned',
-      ),
-      _Req('RQ1003', 'HB001', 'E-waste', 'Old monitor', 'Assigned'),
-    ]);
+  Future<void> loadHouseholds() async {
+    final data = await CollectorService().myHouseholds();
+    final newId = data['collector_id'] as int;
+    // Do not show another collector's records after a new login
+    if (newId != loginId) {
+      households.clear();
+      waste.clear();
+      issues.clear();
+      payments.clear();
+      loginId = newId;
+    }
+    name = (data['name'] ?? 'Collector').toString();
+    id = 'HKS$newId';
+    route = data['ward'] == null ? 'No ward assigned' : 'Ward ${data['ward']}';
+
+    // Keep the status already marked while the app is open
+    final old = {for (final h in households) h.id: h.status};
+    households
+      ..clear()
+      ..addAll(
+        (data['households'] as List).map((r) {
+          final key = 'HB${r['login_id']}';
+          final house = (r['house_number'] ?? '').toString();
+          return _Household(
+            key,
+            (r['full_name'] ?? 'Household').toString(),
+            [
+              if (house.isNotEmpty) 'House $house',
+              (r['address'] ?? '').toString(),
+            ].join(', '),
+            (r['phone'] ?? '').toString(),
+            '',
+            old[key] ?? 'Pending',
+            0, // fees come with the payment step
+          );
+        }),
+      );
+    notifyListeners();
   }
 
   Future<void> _delay() => Future.delayed(const Duration(milliseconds: 400));
@@ -171,21 +163,43 @@ class _Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Report issue -> ISSUE REPORT
-  Future<void> addIssue(String subject, String household, String desc) async {
-    await _delay();
-    // TODO: POST /issues
-    issues.insert(
-      0,
-      _Issue(
-        'IS${1001 + issues.length}',
-        subject,
-        household,
-        desc,
-        DateTime.now(),
-      ),
-    );
+  // ---- Report issue -> ISSUE REPORT (saved on the server)
+  Future<void> loadIssues() async {
+    final rows = await IssueService().myIssues();
+    issues
+      ..clear()
+      ..addAll(
+        rows.map(
+          (r) => _Issue(
+            'IS${r['id']}',
+            r['subject'].toString(),
+            r['household'].toString(),
+            r['description'].toString(),
+            DateTime.parse(r['created_at'].toString()).toLocal(),
+            r['status'].toString(),
+          ),
+        ),
+      );
     notifyListeners();
+  }
+
+  // Returns null on success, or an error message
+  Future<String?> addIssue(
+    String subject,
+    String household,
+    String desc,
+  ) async {
+    try {
+      final error = await IssueService().report(subject, household, desc);
+      if (error != null) return error;
+    } catch (_) {
+      return 'Cannot reach server';
+    }
+    // The report is saved; a failed refresh must not invite a second submit
+    try {
+      await loadIssues();
+    } catch (_) {}
+    return null;
   }
 
   // ---- Payment -> PAYMENT DB
@@ -935,8 +949,27 @@ class _WasteFormState extends State<_WasteForm> {
 // 5. REPORT / VIEW ISSUE   (ISSUE REPORT)
 // =============================================================================
 
-class _IssuesPage extends StatelessWidget {
+class _IssuesPage extends StatefulWidget {
   const _IssuesPage();
+
+  @override
+  State<_IssuesPage> createState() => _IssuesPageState();
+}
+
+class _IssuesPageState extends State<_IssuesPage> {
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await _store.loadIssues();
+    } catch (_) {
+      if (mounted) _toast(context, 'Could not load issues');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1026,8 +1059,12 @@ class _IssueFormState extends State<_IssueForm> {
       return _toast(context, 'Please describe the issue');
     }
     setState(() => loading = true);
-    await _store.addIssue(subject, household, desc.text.trim());
+    final error = await _store.addIssue(subject, household, desc.text.trim());
     if (!mounted) return;
+    if (error != null) {
+      setState(() => loading = false);
+      return _toast(context, error);
+    }
     HapticFeedback.mediumImpact();
     Navigator.pop(context);
     _toast(context, 'Issue reported');
@@ -1054,10 +1091,10 @@ class _IssueFormState extends State<_IssueForm> {
             value: household,
             decoration: _field('Household'),
             items: [
-              for (final s in [
+              for (final s in <String>{
                 'General',
                 ..._store.households.map((h) => h.name),
-              ])
+              }.toList())
                 DropdownMenuItem(value: s, child: Text(s)),
             ],
             onChanged: (v) => setState(() => household = v!),
@@ -1304,6 +1341,20 @@ class CollectorHomePage extends StatefulWidget {
 }
 
 class _CollectorHomePageState extends State<CollectorHomePage> {
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    try {
+      await _store.loadHouseholds();
+    } catch (_) {
+      if (mounted) _toast(context, 'Could not load households');
+    }
+  }
+
   void open(Widget page) =>
       Navigator.push(context, CupertinoPageRoute(builder: (_) => page));
 
@@ -1403,7 +1454,9 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
     return Scaffold(
       backgroundColor: _bg,
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: RefreshIndicator(
+          onRefresh: refresh,
+          child: SingleChildScrollView(
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
@@ -1605,6 +1658,8 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
 
                   const SizedBox(height: 15),
 
+                  if (_store.households.isEmpty)
+                    const Text('No households to show for your ward.'),
                   for (final h in _store.households) taskCard(h),
 
                   const SizedBox(height: 15),
@@ -1618,6 +1673,7 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
                 ]),
               );
             },
+          ),
           ),
         ),
       ),
@@ -1778,11 +1834,6 @@ class _CollectorHomePageState extends State<CollectorHomePage> {
 
           const SizedBox(height: 12),
           Text('Address: ${h.address}', style: const TextStyle(fontSize: 13)),
-          const SizedBox(height: 7),
-          Text(
-            'Scheduled Time: ${h.time}',
-            style: const TextStyle(fontSize: 13),
-          ),
           const SizedBox(height: 15),
 
           // Pending -> opens status sheet; Completed -> back to pending

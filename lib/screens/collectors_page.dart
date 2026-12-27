@@ -15,6 +15,7 @@ class _CollectorsPageState extends State<CollectorsPage> {
   final _service = CollectorService();
 
   List<Map<String, dynamic>> _collectors = [];
+  Map<int, String> _wards = {};
   bool _loading = true;
   String? _error;
 
@@ -33,6 +34,9 @@ class _CollectorsPageState extends State<CollectorsPage> {
       final list = await _service.getCollectors();
       if (!mounted) return;
       setState(() => _collectors = list);
+      final wards = await _service.getWards();
+      if (!mounted) return;
+      setState(() => _wards = wards);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = 'Could not load collectors');
@@ -58,6 +62,43 @@ class _CollectorsPageState extends State<CollectorsPage> {
     if (done == null || !mounted) return;
     _message(done);
     _load();
+  }
+
+  Future<void> _assignWard(Map<String, dynamic> c) async {
+    final id = c['login_id'] as int;
+    var ward = _wards[id] ?? '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Assign ward'),
+        content: TextFormField(
+          initialValue: ward,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Ward number'),
+          onChanged: (v) => ward = v.trim(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || ward.isEmpty || !mounted) return;
+    String? error;
+    try {
+      error = await _service.setWard(id, ward);
+    } catch (e) {
+      error = 'Cannot reach server';
+    }
+    if (!mounted) return;
+    _message(error ?? 'Ward assigned', isError: error != null);
+    if (error == null) _load();
   }
 
   Future<void> _toggleBlock(Map<String, dynamic> c) async {
@@ -108,16 +149,19 @@ class _CollectorsPageState extends State<CollectorsPage> {
           child: ListTile(
             title: Text((c['worker_name'] ?? c['username']).toString()),
             subtitle: Text(
-              '${c['username']}  •  ${c['phone'] ?? ''}\n${c['account_status']}',
+              '${c['username']}  •  ${c['phone'] ?? ''}\n'
+              '${c['account_status']}  •  Ward: ${_wards[c['login_id']] ?? 'not set'}',
             ),
             isThreeLine: true,
             trailing: PopupMenuButton<String>(
               onSelected: (v) {
+                if (v == 'ward') _assignWard(c);
                 if (v == 'edit') _openForm(_FormMode.edit, c);
                 if (v == 'password') _openForm(_FormMode.password, c);
                 if (v == 'block') _toggleBlock(c);
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(value: 'ward', child: Text('Assign ward')),
                 const PopupMenuItem(value: 'edit', child: Text('Edit')),
                 const PopupMenuItem(
                   value: 'password',

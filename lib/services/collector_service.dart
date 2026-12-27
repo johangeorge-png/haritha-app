@@ -26,6 +26,45 @@ class CollectorService {
     }
   }
 
+  // Collector: my name, ward and the households in that ward
+  Future<Map<String, dynamic>> myHouseholds() async {
+    final res = await http
+        .get(
+          Uri.parse('${ApiConfig.baseUrl}/collector/households'),
+          headers: await _headers(),
+        )
+        .timeout(_timeout);
+    if (res.statusCode != 200) throw Exception(_errorOf(res, 'Failed to load'));
+    return Map<String, dynamic>.from(jsonDecode(res.body));
+  }
+
+  // Local Body: ward of each collector, keyed by login_id
+  Future<Map<int, String>> getWards() async {
+    final res = await http
+        .get(
+          Uri.parse('${ApiConfig.baseUrl}/localbody/wards'),
+          headers: await _headers(),
+        )
+        .timeout(_timeout);
+    if (res.statusCode != 200) throw Exception(_errorOf(res, 'Failed to load'));
+    return {
+      for (final r in jsonDecode(res.body) as List)
+        r['login_id'] as int: r['ward_no'].toString(),
+    };
+  }
+
+  Future<String?> setWard(int loginId, String ward) async {
+    final res = await http
+        .put(
+          Uri.parse('${ApiConfig.baseUrl}/localbody/wards/$loginId'),
+          headers: await _headers(),
+          body: jsonEncode({'ward_no': ward}),
+        )
+        .timeout(_timeout);
+    if (res.statusCode == 200) return null;
+    return _errorOf(res, 'Could not assign the ward');
+  }
+
   Future<List<Map<String, dynamic>>> getCollectors() async {
     final res = await http
         .get(_uri(), headers: await _headers())

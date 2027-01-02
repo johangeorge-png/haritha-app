@@ -45,6 +45,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _required(String? v) =>
       (v == null || v.trim().isEmpty) ? 'Required' : null;
 
+  // Removes spaces and dashes from a phone number
+  String _cleanPhone(String v) => v.replaceAll(RegExp(r'[\s-]'), '');
+
+  String? _validPhone(String? v) =>
+      RegExp(r'^(\+91)?[6-9]\d{9}$').hasMatch(_cleanPhone(v ?? ''))
+          ? null
+          : 'Enter a valid 10-digit mobile number';
+
+  String? _validEmail(String? v) {
+    final e = (v ?? '').trim();
+    if (e.isEmpty) return null; // email is optional
+    return RegExp(r'^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$').hasMatch(e)
+        ? null
+        : 'Enter a valid email';
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _loading = true);
@@ -61,8 +77,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
         address: _addressCtrl.text.trim(),
         wardNo: int.parse(_wardCtrl.text.trim()),
         pin: _pinCtrl.text.trim().isEmpty ? null : _pinCtrl.text.trim(),
-        phone: _phoneCtrl.text.trim(),
-        email: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+        phone: _cleanPhone(_phoneCtrl.text),
+        email: _emailCtrl.text.trim().isEmpty
+            ? null
+            : _emailCtrl.text.trim().toLowerCase(),
       );
     } catch (e) {
       error = 'Cannot reach server. Is the backend running?';
@@ -115,14 +133,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 controller: _phoneCtrl,
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'Phone *'),
-                validator: (v) => (v == null || v.trim().length < 10)
-                    ? 'Enter valid phone'
-                    : null,
+                validator: _validPhone,
               ),
               TextFormField(
                 controller: _emailCtrl,
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(labelText: 'Email'),
+                validator: _validEmail,
               ),
               TextFormField(
                 controller: _houseCtrl,

@@ -9,6 +9,7 @@ import 'local_body_home.dart';
 import 'admin_home.dart';
 import 'reporter_home.dart';
 import 'register_screen.dart';
+import 'forgot_password_page.dart';
 import '../services/auth_service.dart';
 
 const Color green = Color(0xFF267A45);
@@ -224,6 +225,19 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             child: child,
           );
         },
+      ),
+    );
+  }
+
+  void openForgotPassword() {
+    FocusScope.of(context).unfocus();
+    HapticFeedback.selectionClick();
+
+    Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) =>
+            ForgotPasswordPage(initialUsername: userController.text.trim()),
       ),
     );
   }
@@ -465,8 +479,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 ],
               ),
               TextButton(
-                onPressed: () =>
-                    _showMessage('Forgot Password feature coming soon'),
+                onPressed: isLoading ? null : openForgotPassword,
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   minimumSize: const Size(0, 40),

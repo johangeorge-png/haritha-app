@@ -119,4 +119,36 @@ class AuthService {
       return 'Unexpected server response (${res.statusCode})';
     }
   }
+
+  // Ask for a password reset code. Returns null on success.
+  Future<String?> requestResetCode(String username) =>
+      _postPublic('/password/forgot', {'username': username});
+
+  // Set a new password using the code. Returns null on success.
+  Future<String?> resetPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  }) => _postPublic('/password/reset', {
+    'username': username,
+    'code': code,
+    'new_password': newPassword,
+  });
+
+  // POST without a login. Returns null on success, otherwise the error text.
+  Future<String?> _postPublic(String path, Map<String, String> body) async {
+    final res = await http
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}$path'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode == 200) return null;
+    try {
+      return jsonDecode(res.body)['error'] ?? 'Request failed';
+    } catch (_) {
+      return 'Unexpected server response (${res.statusCode})';
+    }
+  }
 }
